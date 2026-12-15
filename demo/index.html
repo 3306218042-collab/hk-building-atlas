@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-tOoi3pzhw2R9K9jR00zv9bvUdsa4Nka46JFHuw5hlo4='; base-uri 'none'; object-src 'none'; form-action 'none'">
+<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' blob:; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'sha256-Da1m2rwaH6ZBFyexND2fLDeQOKa3MVli//3a+nFKIWc='; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
@@ -33,6 +33,9 @@ h1{font-size:clamp(24px,2.3vw,36px);letter-spacing:.006em;font-weight:690;line-h
 h2{font-size:17px;letter-spacing:.015em}
 .subtitle{margin:9px 0 24px;color:#56637b;font-size:14px}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(275px,24vw,336px);align-items:start;gap:clamp(20px,2.1vw,34px)}
+.screen{position:relative}
+.buffer{position:absolute;left:16px;bottom:16px;background:#141b3bec;color:#fff;font-size:13px;padding:8px 13px;border-radius:9px;display:flex;gap:8px;align-items:center}
+.buffer progress{max-width:15vw;width:72px;accent-color:#a79fff;height:6px}
 video{width:100%;aspect-ratio:16/9;display:block;background:#151934;border-radius:15px;box-shadow:0 5px 17px #15203913}
 .sidebar{background:white;border-radius:15px;border:1px solid #e1e6f0;padding:21px;box-shadow:0 2px 5px #16223c04}
 .row{justify-content:space-between;gap:10px}
@@ -78,7 +81,10 @@ video{border-radius:10px}.sidebar{padding:16px}.chapters{grid-template-columns:1
 <p class="subtitle" data-en="Sham Shui Po · 58 simulated buildings · Traditional Chinese subtitles · No narration">深水埗 · 58 幢模擬樓宇　｜　繁體中文字幕 · 無旁白</p>
 <div class="layout">
   <div class="media">
-    <video src="./walkthrough.mp4" poster="./poster.png" aria-label="樓宇狀況操作示範" controls playsinline preload="metadata"></video>
+    <div class="screen">
+      <video data-src="./walkthrough.mp4" poster="./poster.png" aria-label="樓宇狀況操作示範" playsinline muted preload="metadata"></video>
+      <div class="buffer" role="status"><span data-en="Loading video">正在載入影片</span><progress max="1"></progress><b></b></div>
+    </div>
     <div class="downloads">
       <a download="HK-Buildings-zh-Hant.mp4" href="./walkthrough.mp4"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span data-en="Video · 720p">下載影片 · 720p</span></a>
       <a download href="./walkthrough-1080p.mp4" id="hd"><span data-en="Full HD · 1080p">高清影片 · 1080p</span></a>
@@ -111,7 +117,7 @@ function language(en){
   const lang=en?'en':'zh-Hant';
   document.documentElement.lang=lang;
   document.title=en?'Walkthrough · Hong Kong building condition map':'操作示範 · 香港樓宇狀況地圖';
-  picker.firstElementChild.nextElementSibling.textContent=en?'繁體中文':'English';
+  picker.querySelector('span').textContent=en?'繁體中文':'English';
   picker.setAttribute('aria-label',en?'繁體中文':'English');
   document.querySelectorAll('[data-en]').forEach(el=>{if(!el.dataset.zh)el.dataset.zh=el.textContent;el.textContent=en?el.dataset.en:el.dataset.zh;});
   document.querySelectorAll('[data-map]').forEach(a=>a.href='../?lang='+lang);
@@ -124,9 +130,42 @@ function current(){
   buttons.forEach((b,i)=>{if(video.currentTime>=Number(b.dataset.time)-.08)active=i;});
   buttons.forEach((b,i)=>b.setAttribute('aria-current',String(i===active)));
 }
-buttons.forEach(b=>b.onclick=()=>{video.currentTime=Number(b.dataset.time);video.play().catch(()=>{});});
+const buffer=document.querySelector('.buffer');
+let pending;
+function seek(t){
+  if(!video.readyState){pending=t;return;}
+  video.currentTime=t;video.play().catch(()=>{});
+}
+buttons.forEach(b=>b.onclick=()=>seek(Number(b.dataset.time)));
 video.addEventListener('timeupdate',current);
-video.addEventListener('error',()=>document.getElementById('unavailable').hidden=false);
+video.addEventListener('loadedmetadata',()=>{
+  buffer.hidden=true;video.controls=true;
+  if(pending!==undefined){const t=pending;pending=undefined;seek(t);}
+});
+video.addEventListener('error',()=>{buffer.hidden=true;document.getElementById('unavailable').hidden=false;});
+// Some static hosts ignore byte ranges. A local Blob makes chapters seekable there.
+// On a streaming host the probe is just one byte and playback stays native.
+function loadFilm(){
+  const src=video.dataset.src;
+  const direct=()=>{video.src=src;video.controls=true;};
+  if(location.protocol==='file:'){direct();return;}
+  const req=new XMLHttpRequest();
+  req.open('GET',src);req.responseType='blob';req.timeout=120000;
+  req.setRequestHeader('Range','bytes=0-0');
+  req.onprogress=e=>{
+    if(e.lengthComputable&&e.total>1){
+      buffer.querySelector('progress').value=e.loaded/e.total;
+      buffer.querySelector('b').textContent=Math.floor(e.loaded/e.total*100)+'%';
+    }
+  };
+  req.onload=()=>{
+    if(req.status===200&&req.response.size>1)video.src=URL.createObjectURL(req.response);
+    else direct();
+  };
+  req.onerror=req.ontimeout=direct;
+  req.send();
+}
+loadFilm();
 const url=new URL(location.href);
 language(url.searchParams.get('lang')==='en');current();
 picker.onclick=()=>{
